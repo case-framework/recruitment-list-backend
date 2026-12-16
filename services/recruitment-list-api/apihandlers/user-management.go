@@ -1,6 +1,7 @@
 package apihandlers
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 	jwthandling "github.com/case-framework/case-backend/pkg/jwt-handling"
 	rdb "github.com/case-framework/recruitment-list-backend/pkg/db/recruitment-list"
 	"github.com/gin-gonic/gin"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 func (h *HttpEndpoints) AddResearcherUserManagementAPI(rg *gin.RouterGroup) {
@@ -150,6 +152,19 @@ func (h *HttpEndpoints) extendSession(c *gin.Context) {
 		return
 	}
 
+	// The token only says what the user could do when it was made.
+	user, err := h.recruitmentListDBConn.GetResearcherUserByID(token.Subject)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		slog.Warn("session of a user who doesn't exist", slog.String("userID", token.Subject))
+		c.JSON(http.StatusUnauthorized, gin.H{"error": "user doesn't exist"})
+		return
+	}
+	if err != nil {
+		slog.Error("could not get researcher user", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get user"})
+		return
+	}
+
 	sessionId := ""
 
 	// Create new session
@@ -174,7 +189,7 @@ func (h *HttpEndpoints) extendSession(c *gin.Context) {
 		h.ttls.AccessToken,
 		token.Subject,
 		token.InstanceID,
-		token.IsAdmin,
+		user.IsAdmin,
 		map[string]string{},
 		h.tokenSignKey,
 	)
@@ -190,7 +205,7 @@ func (h *HttpEndpoints) extendSession(c *gin.Context) {
 		"accessToken": newAccessToken,
 		"sessionID":   sessionId,
 		"expiresAt":   time.Now().Add(h.ttls.AccessToken).Unix(),
-		"isAdmin":     token.IsAdmin,
+		"isAdmin":     user.IsAdmin,
 	})
 }
 

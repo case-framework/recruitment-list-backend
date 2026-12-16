@@ -83,7 +83,7 @@ func (dbService *RecruitmentListDBService) UpdateDownloadStatus(downloadID strin
 	return nil
 }
 
-func (dbService *RecruitmentListDBService) GetDownloadByID(downloadID string) (*Download, error) {
+func (dbService *RecruitmentListDBService) GetDownloadByID(downloadID string, recruitmentListID string) (*Download, error) {
 	ctx, cancel := dbService.getContext()
 	defer cancel()
 
@@ -93,7 +93,7 @@ func (dbService *RecruitmentListDBService) GetDownloadByID(downloadID string) (*
 	}
 
 	var download Download
-	err = dbService.collectionDownloads().FindOne(ctx, bson.M{"_id": _id}).Decode(&download)
+	err = dbService.collectionDownloads().FindOne(ctx, bson.M{"_id": _id, "recruitmentListId": recruitmentListID}).Decode(&download)
 	if err != nil {
 		return nil, err
 	}
