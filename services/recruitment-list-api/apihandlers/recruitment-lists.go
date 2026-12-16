@@ -3,10 +3,10 @@ package apihandlers
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +16,8 @@ import (
 	jwthandling "github.com/case-framework/case-backend/pkg/jwt-handling"
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	studyService "github.com/case-framework/case-backend/pkg/study"
 	studyTypes "github.com/case-framework/case-backend/pkg/study/types"
@@ -45,7 +47,7 @@ func (h *HttpEndpoints) AddRecruitmentListsAPI(rg *gin.RouterGroup) {
 
 		recruitmentListsGroup.DELETE("/:id", h.useAuthorisedHandler(
 			RequiredPermission{
-				IgnoreId: true,
+				IgnoreId: false,
 				Actions: []string{
 					pc.ACTION_DELETE_RECRUITMENT_LIST,
 				},
@@ -256,6 +258,15 @@ func (h *HttpEndpoints) updateRecruitmentList(c *gin.Context) {
 		return
 	}
 
+	listID, err := primitive.ObjectIDFromHex(recruitmentListID)
+	if err != nil {
+		slog.Warn("invalid recruitmentListID", slog.String("recruitmentListID", recruitmentListID))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid recruitmentListID"})
+		return
+	}
+	// The permission was checked for the list in the URL, so that's the only one to save.
+	req.ID = listID
+
 	slog.Info("update recruitment list", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID))
 
 	if err := h.recruitmentListDBConn.SaveRecruitmentList(req); err != nil {
@@ -438,6 +449,15 @@ func (h *HttpEndpoints) createRecruitmentListPermission(c *gin.Context) {
 		return
 	}
 
+	switch req.Action {
+	case pc.ACTION_ACCESS_RECRUITMENT_LIST, pc.ACTION_MANAGE_RECRUITMENT_LIST, pc.ACTION_DELETE_RECRUITMENT_LIST:
+	default:
+		// Creating lists isn't tied to a list, so only admins can allow it.
+		slog.Warn("action can't be granted for a recruitment list", slog.String("userID", token.Subject), slog.String("action", req.Action))
+		c.JSON(http.StatusBadRequest, gin.H{"error": "action can't be granted for a recruitment list"})
+		return
+	}
+
 	slog.Info("create recruitment list permission", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID))
 
 	p, err := h.recruitmentListDBConn.CreatePermission(req.UserID, req.Action, recruitmentListID, token.Subject, nil)
@@ -469,6 +489,24 @@ func (h *HttpEndpoints) deleteRecruitmentListPermission(c *gin.Context) {
 	}
 
 	slog.Info("delete recruitment list permission", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID), slog.String("permissionID", permissionID))
+
+	permission, err := h.recruitmentListDBConn.GetPermissionByID(permissionID)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// Someone else removed it already.
+		c.JSON(http.StatusOK, gin.H{"message": "permission deleted"})
+		return
+	}
+	if err != nil {
+		slog.Error("could not get permission", slog.String("error", err.Error()))
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get permission"})
+		return
+	}
+
+	if permission.ResourceID != recruitmentListID {
+		slog.Warn("permission belongs to another resource", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID), slog.String("permissionID", permissionID))
+		c.JSON(http.StatusForbidden, gin.H{"error": "permission belongs to another resource"})
+		return
+	}
 
 	if err := h.recruitmentListDBConn.DeletePermissionByID(permissionID); err != nil {
 		slog.Error("could not delete permission", slog.String("error", err.Error()))
@@ -895,7 +933,7 @@ func (h *HttpEndpoints) deleteParticipantNote(c *gin.Context) {
 
 	slog.Info("delete participant note", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID), slog.String("participantID", participantID), slog.String("noteID", noteID))
 
-	note, err := h.recruitmentListDBConn.GetParticipantNoteByID(noteID)
+	note, err := h.recruitmentListDBConn.GetParticipantNoteByID(noteID, participantID, recruitmentListID)
 	if err != nil {
 		slog.Error("could not get participant note", slog.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get participant note"})
@@ -1161,8 +1199,8 @@ func (h *HttpEndpoints) startResponseDownload(c *gin.Context) {
 		ext = ".json"
 	}
 	filename := "responses_" + req.SurveyKey + "_" + time.Now().Format("2006-01-02-15-04-05") + ext
-	exportFolder := ""
-	path := filepath.Join(exportFolder, filename)
+	// With the list's ID, so that lists exporting in the same second don't share a file.
+	path := recruitmentListID + "_" + filename
 
 	filterInfo := req.SurveyKey + " "
 	if req.StartDate != nil {
@@ -1383,8 +1421,8 @@ func (h *HttpEndpoints) startParticipantInfosDownload(c *gin.Context) {
 	}
 
 	filename := "participant-infos_" + time.Now().Format("2006-01-02-15-04-05") + ext
-	exportFolder := ""
-	path := filepath.Join(exportFolder, filename)
+	// With the list's ID, so that lists exporting in the same second don't share a file.
+	path := recruitmentListID + "_" + filename
 
 	filterInfo := "Participant infos"
 
@@ -1560,7 +1598,7 @@ func (h *HttpEndpoints) getDownload(c *gin.Context) {
 
 	slog.Info("get download", slog.String("userID", token.Subject), slog.String("downloadID", downloadID))
 
-	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID)
+	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID, c.Param("id"))
 	if err != nil {
 		slog.Error("could not get download", slog.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get download"})
@@ -1582,7 +1620,7 @@ func (h *HttpEndpoints) serveDownloadFile(c *gin.Context) {
 
 	slog.Info("serve download file", slog.String("userID", token.Subject), slog.String("downloadID", downloadID))
 
-	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID)
+	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID, c.Param("id"))
 	if err != nil {
 		slog.Error("could not get download", slog.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get download"})
@@ -1622,7 +1660,7 @@ func (h *HttpEndpoints) deleteDownload(c *gin.Context) {
 
 	slog.Info("delete download", slog.String("userID", token.Subject), slog.String("downloadID", downloadID))
 
-	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID)
+	download, err := h.recruitmentListDBConn.GetDownloadByID(downloadID, c.Param("id"))
 	if err != nil {
 		slog.Error("could not get download", slog.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get download"})

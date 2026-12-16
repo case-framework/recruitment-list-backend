@@ -68,7 +68,7 @@ func (dbService *RecruitmentListDBService) GetParticipantNotes(
 	return participantNotes, nil
 }
 
-func (dbService *RecruitmentListDBService) GetParticipantNoteByID(noteID string) (*ParticipantNote, error) {
+func (dbService *RecruitmentListDBService) GetParticipantNoteByID(noteID string, pid string, recruitmentListID string) (*ParticipantNote, error) {
 	ctx, cancel := dbService.getContext()
 	defer cancel()
 
@@ -78,7 +78,7 @@ func (dbService *RecruitmentListDBService) GetParticipantNoteByID(noteID string)
 	}
 
 	var participantNote ParticipantNote
-	err = dbService.collectionParticipantNotes().FindOne(ctx, bson.M{"_id": _id}).Decode(&participantNote)
+	err = dbService.collectionParticipantNotes().FindOne(ctx, bson.M{"_id": _id, "pid": pid, "recruitmentListId": recruitmentListID}).Decode(&participantNote)
 	return &participantNote, err
 }
 

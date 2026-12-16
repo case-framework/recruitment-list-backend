@@ -39,8 +39,12 @@ func (dbService *RecruitmentListDBService) CreateResearcherUser(
 		LastLoginAt: time.Now(),
 		CreatedAt:   time.Now(),
 	}
-	_, err := dbService.collectionResearcherUsers().InsertOne(ctx, user)
-	return &user, err
+	res, err := dbService.collectionResearcherUsers().InsertOne(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	user.ID = res.InsertedID.(primitive.ObjectID)
+	return &user, nil
 }
 
 func (dbService *RecruitmentListDBService) UpdateLastLoginAt(userID string, shouldBeAdmin bool) error {
