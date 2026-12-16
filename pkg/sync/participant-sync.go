@@ -146,8 +146,12 @@ func checkCriteria(criteria *CriteriaGroup, participant studyTypes.Participant) 
 		switch cond := cond.(type) {
 		case Condition:
 			val = evaluateCondition(cond, participant)
-		case *CriteriaGroup:
-			val = checkCriteria(cond, participant)
+		case CriteriaGroup:
+			// The list editor can save a group without conditions; it doesn't restrict anything.
+			if !hasConditions(cond) {
+				continue
+			}
+			val = checkCriteria(&cond, participant)
 		}
 		if criteria.Operator == AND {
 			if !val {
@@ -162,6 +166,16 @@ func checkCriteria(criteria *CriteriaGroup, participant studyTypes.Participant) 
 	return val
 }
 
+// hasConditions tells whether a group holds a condition, directly or in a group inside it.
+func hasConditions(group CriteriaGroup) bool {
+	for _, item := range group.Conditions {
+		if nested, ok := item.(CriteriaGroup); !ok || hasConditions(nested) {
+			return true
+		}
+	}
+	return false
+}
+
 func evaluateCondition(condition Condition, participant studyTypes.Participant) bool {
 	switch condition.Type {
 	case FlagExists:
@@ -174,8 +188,8 @@ func evaluateCondition(condition Condition, participant studyTypes.Participant) 
 		_, ok := participant.Flags[condition.Key]
 		return !ok
 	case FlagNotHasValue:
-		val, ok := participant.Flags[condition.Key]
-		return !ok && condition.Value != nil && val != *condition.Value
+		// A missing flag counts as an empty value, so it matches unless the list compares with an empty value.
+		return condition.Value != nil && participant.Flags[condition.Key] != *condition.Value
 	case HasStatus:
 		return condition.Value != nil && participant.StudyStatus == *condition.Value
 	default:
