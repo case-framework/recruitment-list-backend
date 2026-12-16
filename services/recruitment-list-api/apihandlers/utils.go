@@ -59,7 +59,7 @@ func (h *HttpEndpoints) middlewareHasPermissionForRL(
 		recruitmentListID := c.Param("id")
 		if recruitmentListID == "" {
 			slog.Warn("no recruitmentListID")
-			c.JSON(http.StatusBadRequest, gin.H{"error": "no recruitmentListID"})
+			c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": "no recruitmentListID"})
 			return
 		}
 
@@ -75,7 +75,7 @@ func (h *HttpEndpoints) middlewareHasPermissionForRL(
 				slog.String("resourceKeys", recruitmentListID),
 				slog.String("action", strings.Join(requiredPermission.Actions, ",")),
 			)
-			c.JSON(http.StatusUnauthorized, gin.H{"error": "unauthorised access attempted"})
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "unauthorised access attempted"})
 			return
 		}
 
