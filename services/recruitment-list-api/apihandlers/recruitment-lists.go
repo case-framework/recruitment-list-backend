@@ -3,10 +3,10 @@ package apihandlers
 import (
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -17,6 +17,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 
 	studyService "github.com/case-framework/case-backend/pkg/study"
 	studyTypes "github.com/case-framework/case-backend/pkg/study/types"
@@ -490,6 +491,11 @@ func (h *HttpEndpoints) deleteRecruitmentListPermission(c *gin.Context) {
 	slog.Info("delete recruitment list permission", slog.String("userID", token.Subject), slog.String("recruitmentListID", recruitmentListID), slog.String("permissionID", permissionID))
 
 	permission, err := h.recruitmentListDBConn.GetPermissionByID(permissionID)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		// Someone else removed it already.
+		c.JSON(http.StatusOK, gin.H{"message": "permission deleted"})
+		return
+	}
 	if err != nil {
 		slog.Error("could not get permission", slog.String("error", err.Error()))
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not get permission"})
@@ -1193,8 +1199,8 @@ func (h *HttpEndpoints) startResponseDownload(c *gin.Context) {
 		ext = ".json"
 	}
 	filename := "responses_" + req.SurveyKey + "_" + time.Now().Format("2006-01-02-15-04-05") + ext
-	exportFolder := ""
-	path := filepath.Join(exportFolder, filename)
+	// With the list's ID, so that lists exporting in the same second don't share a file.
+	path := recruitmentListID + "_" + filename
 
 	filterInfo := req.SurveyKey + " "
 	if req.StartDate != nil {
@@ -1415,8 +1421,8 @@ func (h *HttpEndpoints) startParticipantInfosDownload(c *gin.Context) {
 	}
 
 	filename := "participant-infos_" + time.Now().Format("2006-01-02-15-04-05") + ext
-	exportFolder := ""
-	path := filepath.Join(exportFolder, filename)
+	// With the list's ID, so that lists exporting in the same second don't share a file.
+	path := recruitmentListID + "_" + filename
 
 	filterInfo := "Participant infos"
 
