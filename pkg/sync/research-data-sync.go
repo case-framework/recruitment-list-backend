@@ -613,6 +613,10 @@ func initResponseParser(
 func applyMapping(pInfoDef rDB.ParticipantInfo, value string) string {
 	switch pInfoDef.MappingType {
 	case rDB.MappingTypeTs2Date:
+		if value == "" {
+			// The participant doesn't have this date (yet)
+			return value
+		}
 		value = strings.Split(value, ".")[0]
 		ts, err := strconv.ParseInt(value, 10, 64)
 		if err != nil {
